@@ -1,0 +1,7 @@
+fastapi
+pydantic[email]
+sqlalchemy
+pydantic-settings
+apscheduler
+uvicorn
+asyncpg
