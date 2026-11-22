@@ -67,12 +67,35 @@ dan pola state."
 git push -u origin docs/phase-00-baseline
 gh pr create --base dev --title "Phase 00 — baseline & roadmap" --fill
 gh pr merge --squash --delete-branch
+```
 
-git checkout main && git pull origin main
+### Promosi ke `main` — tertunda oleh perbaikan riwayat
+
+Commit dokumen sudah mendarat di `dev` (`9e361fe`), tapi promosi ke `main`
+**belum bisa dilakukan**: repo ini punya dua root commit terpisah, jadi `main`
+dan `dev` tidak punya common ancestor sama sekali.
+
+```
+2a6aae9 "Initial commit"  ← dibuat GitHub saat repo di-create
+   └─ main                   isi: .gitignore + README.md placeholder
+
+cf0b981 "first commit"    ← root TERPISAH, dari repo lokal
+   └─ 9e361fe "docs: baseline..."
+        └─ dev              isi: semua kode + dokumen
+```
+
+Jalankan perbaikan satu kali di
+[git-workflow.md bagian 8](../git-workflow.md#8-perbaikan-satu-kali-menyatukan-dua-root-commit),
+lalu lanjutkan:
+
+```bash
+git checkout dev && git pull origin dev     # G3: sinkronkan dev lokal dulu
+git checkout main
 git merge --ff-only dev
+git push origin main
 git tag -a phase-00 -m "Phase 00: baseline & roadmap"
-git push origin main --tags
-git checkout dev && git pull origin dev
+git push origin --tags
+git checkout dev
 ```
 
 ## Refleksi

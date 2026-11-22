@@ -25,10 +25,21 @@ yang tidak bisa dibaca dari kode.
   pemilik: `class-vs-function.md` (aturan class + Zen of Python) dan
   `migrations-with-alembic.md` (8 skenario konkret). Aturan A15 & A16 masuk
   AGENTS.md, prinsip 7 & 8 masuk `architecture.md`.
+- **2026-11-22** — Perbaikan git workflow. Didiagnosis: `main` (`2a6aae9`
+  "Initial commit" bikinan GitHub) dan `dev` (root `cf0b981`) punya **dua root
+  commit terpisah**, tanpa common ancestor → semua merge ke `main` gagal.
+  `git-workflow.md` ditulis ulang: invariant G1/G2/G3, urutan pull yang benar,
+  bagian 7 (troubleshooting 3 gejala) dan bagian 8 (resep perbaikan).
+  Juga diperbaiki bug di doc sendiri: urutan lama mem-ff `main` ke `dev` **lokal
+  yang basi** setelah squash merge di remote → `main` tertinggal tanpa error.
 
 ### Yang sedang dikerjakan
 
-Belum ada. Phase 01 belum dimulai.
+**MENUNGGU PEMILIK:** perbaikan riwayat di
+[git-workflow.md bagian 8](../docs/git-workflow.md#8-perbaikan-satu-kali-menyatukan-dua-root-commit)
+(`git reset --hard dev` di `main` + `push --force-with-lease`). Sampai itu
+dijalankan, Phase 00 belum bisa dipromosikan ke `main` dan belum bisa di-tag.
+Perubahan dokumen 2026-11-22 juga belum di-commit.
 
 ---
 
@@ -38,7 +49,7 @@ Jangan tawarkan ulang hal yang sudah diputuskan di sini.
 
 | Keputusan | Alasan singkat |
 |---|---|
-| Agent **tidak boleh** menjalankan perintah git | Pemilik ingin menjalankan dan memahami workflow git-nya sendiri |
+| Agent **boleh git baca, tidak boleh git tulis** | Direvisi 2026-11-22 (sebelumnya dilarang total). Agent butuh `log`/`merge-base` untuk mendiagnosis branch divergen; `commit`/`push`/`merge` tetap pemilik. Lihat AGENTS.md §2 |
 | Phase 00 hanya dokumen, kode tidak diubah | Baseline jadi pembanding; pemilik yang mengimplementasikan tiap phase agar porsi belajar hands-on tetap ada |
 | Registry diajarkan lewat order-system dulu, lalu ditransfer ke AI Agent di Phase 09 | Pola lebih mudah dipahami dalam domain yang sudah dikuasai |
 | Dokumen dalam bahasa Indonesia | Menyesuaikan komentar yang sudah ada di baseline |

@@ -25,14 +25,29 @@ Empat pertanyaan yang menjadi alasan repo ini ada:
 
 Jawaban lengkapnya di [docs/concepts/](docs/concepts/).
 
-## 2. ATURAN KERAS: tidak ada perintah git
+## 2. ATURAN KERAS: git boleh dibaca, tidak boleh ditulis
 
-**Agent TIDAK BOLEH mengeksekusi perintah git apa pun.** Termasuk `commit`,
-`add`, `branch`, `checkout`, `merge`, `push`, `pull`, `tag`, `stash`, `rebase`,
-`reset`, dan `gh pr`.
+**Agent BOLEH** menjalankan perintah git yang hanya membaca keadaan:
 
-Yang benar: **berikan perintahnya sebagai teks** agar pemilik repo
-mengeksekusinya sendiri.
+```
+git status · git diff · git log · git show · git branch
+git merge-base · git rev-list · git ls-tree · git reflog
+```
+
+**Agent TIDAK BOLEH** menjalankan perintah yang mengubah riwayat, working tree,
+atau remote:
+
+```
+git commit · git add · git push · git merge · git rebase · git reset
+git tag · git stash · git cherry-pick · git revert · gh pr merge
+```
+
+`git checkout` / `git switch`: boleh **hanya** kalau working tree bersih
+(`git status --porcelain` kosong) dan perlu untuk membaca file di branch lain.
+Sebutkan alasannya saat melakukannya.
+
+Untuk perintah yang menulis: **berikan sebagai teks** agar pemilik yang
+mengeksekusi.
 
 ```bash
 # Berikan seperti ini:
@@ -41,11 +56,23 @@ git add backend/app/core/config.py
 git commit -m "refactor(config): ..."
 ```
 
-`git status`, `git diff`, dan `git log` untuk membaca keadaan juga termasuk
-dalam larangan — tanyakan ke pemilik kalau butuh informasinya.
+Alasannya: pemilik ingin menjalankan dan memahami workflow git-nya sendiri —
+itu bagian dari materi yang dipelajari — tapi agent butuh membaca riwayat untuk
+bisa mendiagnosis masalah seperti branch yang divergen.
 
-Alasannya: pemilik ingin menjalankan dan memahami workflow git-nya sendiri.
-Itu bagian dari materi yang dipelajari.
+### Invariant git yang wajib dijaga
+
+Detail di [docs/git-workflow.md](docs/git-workflow.md) bagian 1. Ringkasnya:
+
+- **G1** — `main` bergerak hanya lewat fast-forward dari `dev`. Tidak pernah ada
+  commit langsung di `main`.
+- **G2** — hanya ada satu root commit di seluruh repo.
+- **G3** — sinkronkan `dev` lokal (`git pull origin dev`) **sebelum** menyentuh
+  `main`; squash merge terjadi di remote, bukan di lokal.
+
+Saat memberikan perintah merge ke `main`, **selalu** sertakan langkah
+sinkronisasi `dev` lebih dulu. Melewatkannya membuat `main` tertinggal satu
+phase **tanpa pesan error apa pun**.
 
 ## 3. Aturan kerja
 

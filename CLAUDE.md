@@ -7,13 +7,20 @@ File ini hanya memuat hal yang spesifik untuk Claude Code.
 
 ## Tiga hal yang paling mudah dilanggar
 
-### 1. Jangan jalankan git. Sama sekali.
+### 1. Git: baca boleh, tulis tidak
 
-Termasuk `git status`, `git diff`, dan `git log`. Berikan perintahnya sebagai
-teks, biarkan pemilik yang mengeksekusi. Lihat [AGENTS.md §2](AGENTS.md).
+**Boleh:** `status`, `diff`, `log`, `show`, `branch`, `merge-base`, `rev-list`,
+`ls-tree`, `reflog`. Pakai untuk diagnosis — jangan menebak keadaan repo.
 
-Kalau butuh tahu apa yang berubah, baca file-nya langsung dengan Read/Grep,
-atau tanya.
+**Tidak boleh:** `commit`, `add`, `push`, `merge`, `rebase`, `reset`, `tag`,
+`stash`, `cherry-pick`, `revert`, `gh pr merge`. Berikan sebagai teks.
+
+`checkout` hanya kalau working tree bersih dan perlu membaca file di branch
+lain — sebutkan alasannya. Lihat [AGENTS.md §2](AGENTS.md).
+
+Tiga invariant yang tidak boleh dilanggar: `main` hanya ff dari `dev` (G1),
+satu root commit (G2), `git pull origin dev` sebelum menyentuh `main` (G3).
+Troubleshooting di [docs/git-workflow.md](docs/git-workflow.md) bagian 7.
 
 ### 2. Repo ini untuk belajar, bukan untuk cepat selesai
 
