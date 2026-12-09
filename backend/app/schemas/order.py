@@ -1,28 +1,13 @@
 from datetime import datetime
-from pydantic import BaseModel, EmailStr, Field, ConfigDict
-from typing import List, Optional
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.models.order import OrderStatus
 
-
-# === product ===
-class ProductCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=200)
-    price: float = Field(..., gt=0)     # gt=0 artinya harus > 0 (greater than)
-    stock: int = Field(..., ge=0)       # ge=0 artinya harus >= 0 (grater than or equal)
+# Schema product dipindah ke app/schemas/product.py (D16): modul yang butuh
+# ProductResponse tidak perlu lagi meng-import modul order.
 
 
-class ProductResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True) # allow konversi dari SQLAlchemy model
-
-    id: int
-    name: str
-    price: float
-    stock: int
-    available_stock: int    # compute property dari model
-
-
-# === Order ===
 class OrderItemCreate(BaseModel):
     product_id: int
     quantity: int = Field(..., gt=0)
@@ -35,7 +20,7 @@ class OrderCreate(BaseModel):
 
 class OrderItemResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
-    
+
     product_id: int
     product_name: str
     unit_price: float
@@ -50,11 +35,11 @@ class OrderResponse(BaseModel):
     customer_email: str
     status: OrderStatus
     total_amount: float
-    items: List[OrderItemResponse]
-    
+    items: list[OrderItemResponse]
+
     created_at: datetime
     payment_deadline: datetime
-    paid_at: Optional[datetime] = None
-    shipped_at: Optional[datetime] = None
-    delivered_at: Optional[datetime] = None
-    cancelled_at: Optional[datetime] = None
+    paid_at: datetime | None = None
+    shipped_at: datetime | None = None
+    delivered_at: datetime | None = None
+    cancelled_at: datetime | None = None
