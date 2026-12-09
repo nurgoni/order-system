@@ -1,45 +1,46 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_
 from sqlalchemy.exc import IntegrityError
-# FIX BUG 2: selectinload diimport di top-level, bukan di dalam fungsi
-# Sebelumnya hanya ada di dalam expire_pending_orders(), tapi dipakai juga
-# di get_by_order_number() → NameError saat fungsi itu dipanggil
-from sqlalchemy.orm import selectinload
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
+from app.core.errors import (
+    DomainError,
+    InsufficientStockError,
+    InvalidStateTransitionError,
+    NotFoundError,
+)
+from app.models import Order, OrderEvent, OrderItem, OrderStatus
+from app.repositories.order_repo import OrderRepository
+from app.repositories.product_repo import ProductRepository
 from app.schemas.order import OrderCreate
-from app.models import Order, OrderItem, OrderStatus, OrderEvent, Product
-from app.core.config import get_settings
-
-
-class OrderServiceError(Exception):
-    """Custom exception untuk error business logic order."""
-    pass
-
-
-class InsufficientStockError(OrderServiceError):
-    pass
-
-
-class InvalidStateTransitionError(OrderServiceError):
-    pass
-
-
-class OrderNotFoundError(OrderServiceError):
-    pass
 
 
 class OrderService:
-    def __init__(self, db: AsyncSession):
-        self.db = db
+    """
+    Request-scoped (atau task-scoped di scheduler): memegang session, jadi
+    umurnya sependek session itu. Memegang session karena service adalah
+    pemilik batas transaksi — dia yang memanggil commit(). Repository hanya query.
+    """
+
+    def __init__(
+        self,
+        session: AsyncSession,
+        orders: OrderRepository,
+        products: ProductRepository,
+        settings: Settings,
+    ) -> None:
+        self._session = session
+        self._orders = orders
+        self._products = products
+        self._settings = settings
 
     async def create_order(
         self,
         order_data: OrderCreate,
-        idempotency_key: Optional[str] = None
+        idempotency_key: str | None = None,
     ) -> Order:
         """
         FLOW PEMBUATAN ORDER - paling kompleks di sistem ini.
@@ -57,25 +58,19 @@ class OrderService:
 
         # === step 1: Idempotency check ===
         if idempotency_key:
-            existing = await self.db.execute(
-                select(Order).where(Order.idempotency_key == idempotency_key)
-            )
-            existing_order = existing.scalar_one_or_none()
-            if existing_order:
-                return existing_order
+            existing = await self._orders.get_by_idempotency_key(idempotency_key)
+            if existing:
+                return existing
 
-        # === step 2: Lock product rows ===
+        # === step 2: Lock product rows (urut id, lihat ProductRepository) ===
         product_ids = [item.product_id for item in order_data.items]
-        result = await self.db.execute(
-            select(Product)
-            .where(Product.id.in_(product_ids))
-            .with_for_update()
-        )
-        products = {p.id: p for p in result.scalars().all()}
+        products = await self._products.lock_by_ids(product_ids)
 
         for item in order_data.items:
             if item.product_id not in products:
-                raise OrderServiceError(f"product {item.product_id} not found")
+                # DomainError (400), bukan NotFoundError (404): sama dengan status
+                # baseline, supaya kontrak API tidak berubah dalam refactor ini.
+                raise DomainError(f"product {item.product_id} not found")
 
         # === step 3: validate stock ===
         for item in order_data.items:
@@ -87,66 +82,65 @@ class OrderService:
                 )
 
         # === step 4: calculate total ===
+        # TODO(phase-04): float → Decimal penuh (D6).
         total_amount = Decimal("0")
-        order_items_data = []
+        items: list[OrderItem] = []
         for item in order_data.items:
             product = products[item.product_id]
             subtotal = Decimal(str(product.price)) * item.quantity
             total_amount += subtotal
-            order_items_data.append({
-                "product_id": product.id,
-                "product_name": product.name,
-                "unit_price": product.price,
-                "quantity": item.quantity,
-                "subtotal": float(subtotal)
-            })
+            items.append(
+                OrderItem(
+                    product_id=product.id,
+                    product_name=product.name,
+                    unit_price=product.price,
+                    quantity=item.quantity,
+                    subtotal=float(subtotal),
+                )
+            )
 
         # === step 5 & 6: create order + reserve stock ===
-        # TODO(phase-02): Settings disuntik lewat konstruktor, bukan diambil
-        # dari get_settings() di tengah business logic (service locator).
-        timeout_minutes = get_settings().ORDER_PAYMENT_TIMEOUT_MINUTES
         new_order = Order(
             customer_email=order_data.customer_email,
             total_amount=float(total_amount),
             idempotency_key=idempotency_key,
-            payment_deadline=datetime.now() + timedelta(minutes=timeout_minutes),
-            status=OrderStatus.PENDING
+            payment_deadline=datetime.now()
+            + timedelta(minutes=self._settings.ORDER_PAYMENT_TIMEOUT_MINUTES),
+            status=OrderStatus.PENDING,
+            # Items lewat relationship (cascade), bukan session.add satu per satu:
+            # repository cukup menerima satu Order.
+            items=items,
         )
-        self.db.add(new_order)
-        await self.db.flush()
-
-        for item_data in order_items_data:
-            order_item = OrderItem(order_id=new_order.id, **item_data)
-            self.db.add(order_item)
+        self._orders.add(new_order)
+        await self._session.flush()  # butuh new_order.id untuk event
 
         for item in order_data.items:
             products[item.product_id].reserved_stock += item.quantity
 
         # === step 7: log event ===
-        event = OrderEvent(
-            order_id=new_order.id,
-            from_status=None,
-            to_status=OrderStatus.PENDING,
-            triggered_by="customer",
-            metadata_json={"customer_email": order_data.customer_email},
+        self._orders.add_event(
+            OrderEvent(
+                order_id=new_order.id,
+                from_status=None,
+                to_status=OrderStatus.PENDING,
+                triggered_by="customer",
+                metadata_json={"customer_email": order_data.customer_email},
+            )
         )
-        self.db.add(event)
 
         # === step 8: commit ===
         try:
-            await self.db.commit()
-        except IntegrityError as e:
-            await self.db.rollback()
+            await self._session.commit()
+        except IntegrityError:
+            await self._session.rollback()
+            # Dua request dengan key sama lolos step 1 bersamaan; constraint DB
+            # yang memutuskan pemenangnya (A13). Yang kalah mengembalikan order pemenang.
             if idempotency_key:
-                existing = await self.db.execute(
-                    select(Order).where(Order.idempotency_key == idempotency_key)
-                )
-                existing_order = existing.scalar_one_or_none()
-                if existing_order:
-                    return existing_order
-            raise OrderServiceError(f"failed to create order: {str(e)}")
+                existing = await self._orders.get_by_idempotency_key(idempotency_key)
+                if existing:
+                    return existing
+            raise  # error integritas lain = bug, jangan dibungkus jadi string
 
-        await self.db.refresh(new_order, ["items"])
         return new_order
 
     async def transition_status(
@@ -154,7 +148,7 @@ class OrderService:
         order: Order,
         new_status: OrderStatus,
         triggered_by: str,
-        metadata: dict = None
+        metadata: dict[str, Any] | None = None,
     ) -> Order:
         if not order.can_transition_to(new_status):
             raise InvalidStateTransitionError(
@@ -174,140 +168,86 @@ class OrderService:
         elif new_status in (OrderStatus.CANCELLED, OrderStatus.EXPIRED):
             order.cancelled_at = now
 
-        event = OrderEvent(
-            order_id=order.id,
-            from_status=old_status,
-            to_status=new_status,
-            triggered_by=triggered_by,
-            metadata_json=metadata or {}
+        self._orders.add_event(
+            OrderEvent(
+                order_id=order.id,
+                from_status=old_status,
+                to_status=new_status,
+                triggered_by=triggered_by,
+                metadata_json=metadata or {},
+            )
         )
-        self.db.add(event)
         return order
 
     async def get_by_order_number(self, order_number: str) -> Order:
-        """
-        Ambil order beserta items-nya.
-        FIX BUG 2: selectinload sekarang tersedia karena diimport di top-level.
-        Sebelumnya fungsi ini crash dengan NameError karena selectinload
-        hanya diimport di dalam expire_pending_orders().
-        """
-        result = await self.db.execute(
-            select(Order)
-            .where(Order.order_number == order_number)
-            .options(selectinload(Order.items))  # ← sekarang bisa jalan
-        )
-        order = result.scalar_one_or_none()
-        if not order:
-            raise OrderNotFoundError(f"Order {order_number} not found")
+        """Ambil order beserta items-nya."""
+        order = await self._orders.get_by_order_number(order_number, with_items=True)
+        if order is None:
+            raise NotFoundError(f"order {order_number} not found")
         return order
 
-    async def mark_as_paid(
-        self,
-        order_number: str,
-        triggered_by: str = "webhook"
-    ) -> Order:
+    async def mark_as_paid(self, order_number: str, triggered_by: str = "webhook") -> Order:
         order = await self.get_by_order_number(order_number)
         await self.transition_status(order, OrderStatus.PAID, triggered_by)
-        await self.db.commit()
+        await self._session.commit()
         return order
 
     async def ship_order(self, order_number: str) -> Order:
         order = await self.get_by_order_number(order_number)
 
-        product_ids = [item.product_id for item in order.items]
-        result = await self.db.execute(
-            select(Product).where(Product.id.in_(product_ids)).with_for_update()
-        )
-        products = {p.id: p for p in result.scalars().all()}
-
+        products = await self._products.lock_by_ids([item.product_id for item in order.items])
         for item in order.items:
             product = products[item.product_id]
             product.stock -= item.quantity
             product.reserved_stock -= item.quantity
 
         await self.transition_status(order, OrderStatus.SHIPPED, "admin")
-        await self.db.commit()
+        await self._session.commit()
         return order
 
     async def deliver_order(self, order_number: str) -> Order:
         order = await self.get_by_order_number(order_number)
         await self.transition_status(order, OrderStatus.DELIVERED, "admin")
-        await self.db.commit()
+        await self._session.commit()
         return order
 
     async def cancel_order(self, order_number: str, reason: str = "") -> Order:
-        """
-        FIX BUG 3: with__for_update → with_for_update (hapus 1 underscore)
-        FIX BUG 4: {"reason", reason} → {"reason": reason} (set → dict)
-        """
         order = await self.get_by_order_number(order_number)
 
         if order.status in (OrderStatus.PENDING, OrderStatus.PAID):
-            product_ids = [item.product_id for item in order.items]
-            result = await self.db.execute(
-                # FIX BUG 3: typo with__for_update → with_for_update
-                select(Product).where(Product.id.in_(product_ids)).with_for_update()
+            products = await self._products.lock_by_ids(
+                [item.product_id for item in order.items]
             )
-            products = {p.id: p for p in result.scalars().all()}
-
             for item in order.items:
                 products[item.product_id].reserved_stock -= item.quantity
 
         await self.transition_status(
-            order, OrderStatus.CANCELLED, "customer",
-            # FIX BUG 4: {"reason", reason} adalah SET literal (tidak punya key-value)
-            # {"reason": reason} adalah DICT yang benar
-            metadata={"reason": reason}
+            order, OrderStatus.CANCELLED, "customer", metadata={"reason": reason}
         )
-        await self.db.commit()
+        await self._session.commit()
         return order
 
     async def expire_pending_orders(self) -> int:
         """
-        FIX BUG 2: selectinload sudah diimport di top-level, tidak perlu import ulang di sini
-        FIX BUG 5: self.db.commit() → await self.db.commit()
+        Satu batch (maks. 100 order) per pemanggilan. Sisanya diproses pada
+        eksekusi job berikutnya — lebih baik banyak transaksi kecil daripada
+        satu transaksi raksasa setelah sistem lama mati.
         """
-        # selectinload sudah tersedia dari import di atas, baris ini bisa dihapus:
-        # from sqlalchemy.orm import selectinload  ← tidak perlu lagi
-
-        now = datetime.now()
-        result = await self.db.execute(
-            select(Order)
-            .where(
-                and_(
-                    Order.status == OrderStatus.PENDING,
-                    Order.payment_deadline < now,
-                )
-            )
-            .options(selectinload(Order.items))
-            .with_for_update(skip_locked=True)
-        )
-        expired_orders = result.scalars().all()
-
+        expired_orders = await self._orders.find_expired_pending(datetime.now())
         if not expired_orders:
             return 0
 
-        all_product_ids = list({
-            item.product_id
-            for order in expired_orders
-            for item in order.items
-        })
-
-        product_result = await self.db.execute(
-            select(Product).where(Product.id.in_(all_product_ids)).with_for_update()
+        all_product_ids = list(
+            {item.product_id for order in expired_orders for item in order.items}
         )
-        products = {p.id: p for p in product_result.scalars().all()}
+        products = await self._products.lock_by_ids(all_product_ids)
 
         for order in expired_orders:
             for item in order.items:
                 products[item.product_id].reserved_stock -= item.quantity
             await self.transition_status(
-                order, OrderStatus.EXPIRED, "system",
-                metadata={"reason": "payment_timeout"}
+                order, OrderStatus.EXPIRED, "system", metadata={"reason": "payment_timeout"}
             )
 
-        # FIX BUG 5: missing await → coroutine tidak pernah dieksekusi
-        # Tanpa await, self.db.commit() hanya membuat coroutine object
-        # tapi tidak menjalankannya → data tidak tersimpan ke DB
-        await self.db.commit()
+        await self._session.commit()
         return len(expired_orders)

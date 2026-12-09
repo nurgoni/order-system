@@ -2,21 +2,20 @@ import logging
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.interval import IntervalTrigger
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.services.order_service import OrderService
+from app.container import AppContainer, build_order_service
 
 logger = logging.getLogger(__name__)
 
 
-async def expire_pending_orders_job(sessionmaker: async_sessionmaker[AsyncSession]) -> None:
+async def expire_pending_orders_job(container: AppContainer) -> None:
     """
-    Task-scoped: setiap eksekusi job membuat session sendiri dari sessionmaker
-    yang process-scoped. Sessionmaker diterima sebagai argumen, bukan diimport
-    sebagai global — global itu sudah tidak ada sejak Phase 01.
+    Task-scoped: setiap eksekusi job membuat session sendiri dari container
+    yang process-scoped. Service dirakit lewat factory yang SAMA dengan yang
+    dipakai HTTP (build_order_service), jadi tidak ada dua cara merakitnya.
     """
-    async with sessionmaker() as session:
-        service = OrderService(session)
+    async with container.sessionmaker() as session:
+        service = build_order_service(session, container)
         try:
             count = await service.expire_pending_orders()
             if count > 0:
@@ -26,7 +25,7 @@ async def expire_pending_orders_job(sessionmaker: async_sessionmaker[AsyncSessio
             await session.rollback()
 
 
-def setup_scheduler(sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIOScheduler:
+def setup_scheduler(container: AppContainer) -> AsyncIOScheduler:
     """
     setup scheduler dengan job-job yang perlu jalan periodic.
     """
@@ -35,7 +34,7 @@ def setup_scheduler(sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIOSc
     scheduler.add_job(
         expire_pending_orders_job,
         trigger=IntervalTrigger(minutes=1),  # setiap 1 menit
-        kwargs={"sessionmaker": sessionmaker},
+        kwargs={"container": container},
         id="expire_pending_orders_job",
         name="Expire pending orders past deadline",
         replace_existing=True,

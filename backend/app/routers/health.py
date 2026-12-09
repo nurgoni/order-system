@@ -2,9 +2,10 @@
 Liveness vs readiness — lihat docs/concepts/lifespan-and-lifecycle.md bagian 7.
 """
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.api.deps import Container
 
 router = APIRouter(prefix="/health", tags=["health"])
 
@@ -16,9 +17,8 @@ async def live() -> dict[str, str]:
 
 
 @router.get("/ready")
-async def ready(request: Request) -> dict[str, str]:
+async def ready(c: Container) -> dict[str, str]:
     """Siap menerima trafik? Kalau DB tidak terjangkau, exception → 500."""
-    engine: AsyncEngine = request.app.state.engine
-    async with engine.connect() as conn:
+    async with c.engine.connect() as conn:
         await conn.scalar(text("SELECT 1"))
     return {"status": "ready"}

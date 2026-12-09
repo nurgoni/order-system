@@ -1,10 +1,16 @@
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Header, status
-from sqlalchemy.ext.asyncio import AsyncSession
-from typing import Optional
+"""
+Router tipis: parsing input, memanggil service, mengembalikan hasil.
+Tidak ada try/except — DomainError diterjemahkan ke HTTP oleh exception
+handler di app/main.py.
+"""
 
-from app.core.db import get_db
-from app.schemas.order import OrderResponse, OrderCreate
-from app.services.order_service import OrderService, InsufficientStockError, OrderServiceError, OrderNotFoundError, InvalidStateTransitionError
+from typing import Annotated
+
+from fastapi import APIRouter, Header, status
+
+from app.api.deps import OrderServiceDep
+from app.models import Order
+from app.schemas.order import OrderCreate, OrderResponse
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
@@ -12,102 +18,31 @@ router = APIRouter(prefix="/orders", tags=["orders"])
 @router.post("", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
 async def create_order(
     data: OrderCreate,
-    background_task: BackgroundTasks,
-
-    # Header Idempotency Key opsional. Kalau client kirim, kita pakai untuk dedup.
-    # Convention: Idempotency Key adalah HTTP header standard untuk pattern ini
-    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
-    db: AsyncSession = Depends(get_db)
-):
-    """
-    Buat order baru
-
-    Flow:
-    1. Validasi input (otomatis oleh Pydantic).
-    2. Service handle: idempotency, stock check, reservation, audit log
-    3. Schedule background task untuk kirim email konfirmasi
-    4. return response - user tidak perlu tunggu email selesai dikirim.
-    """
-    service = OrderService(db)
-
-    try:
-        order = await service.create_order(data, idempotency_key=idempotency_key)
-    except InsufficientStockError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
-    except OrderServiceError as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
-    
-    # === bakcground task ===
-    # setelah response dikirim ke client, FastAPI akan jalankan task ini.
-    # user tidak perlu tunggu email selesai dikirim.
-    # background_task.add_task(
-    #     NotificationService.send_order_confirmation,
-    #     order.order_number,
-    #     order.customer_email
-    # )
-
-    return order
+    svc: OrderServiceDep,
+    # Header Idempotency-Key opsional. Kalau client kirim, kita pakai untuk dedup.
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> Order:
+    # TODO(phase-03): kirim konfirmasi lewat channel notifikasi dari registry.
+    return await svc.create_order(data, idempotency_key=idempotency_key)
 
 
 @router.get("/{order_number}", response_model=OrderResponse)
-async def get_order(order_number: str, db: AsyncSession = Depends(get_db)):
-    service = OrderService(db)
-    try:
-        return await service.get_by_order_number(order_number)
-    except OrderNotFoundError:
-        raise HTTPException(status_code=404, detail="order not found")
-    
+async def get_order(order_number: str, svc: OrderServiceDep) -> Order:
+    return await svc.get_by_order_number(order_number)
+
 
 @router.post("/{order_number}/cancel", response_model=OrderResponse)
-async def cancel_order(
-    order_number: str,
-    reason: str = "",
-    db: AsyncSession = Depends(get_db)
-):
-    """
-    
-    """
-    service = OrderService(db)
-    try:
-        return await service.cancel_order(order_number, reason)
-    except OrderNotFoundError:
-        raise HTTPException(status_code=404, detail="order not found")
-    except InvalidStateTransitionError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
-    
+async def cancel_order(order_number: str, svc: OrderServiceDep, reason: str = "") -> Order:
+    return await svc.cancel_order(order_number, reason)
+
 
 @router.post("/{order_number}/ship", response_model=OrderResponse)
-async def ship_order(
-    order_number: str,
-    background_task: BackgroundTasks,
-    db: AsyncSession = Depends(get_db)
-):
-    """
-    Endpoint untuk admin - mark order as shipped.
-    """
-    service = OrderService(db)
-
-    try: 
-        order = await service.ship_order(order_number)
-    except OrderNotFoundError:
-        raise HTTPException(status_code=404, detail="order not found")
-    except InvalidStateTransitionError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
-    
-    # background_task.add_task(
-    #     NotificationService.send_shipping_notification,
-    #     order.order_number,
-    #     order.customer_email
-    # )
-    return order
+async def ship_order(order_number: str, svc: OrderServiceDep) -> Order:
+    """Endpoint untuk admin - mark order as shipped."""
+    # TODO(phase-03): notifikasi pengiriman lewat registry channel.
+    return await svc.ship_order(order_number)
 
 
 @router.post("/{order_number}/deliver", response_model=OrderResponse)
-async def deliver_order(order_number: str, db: AsyncSession = Depends(get_db)):
-    service = OrderService(db)
-    try:
-        return await service.deliver_order(order_number)
-    except OrderNotFoundError:
-        raise HTTPException(status_code=404, detail="order not found")
-    except InvalidStateTransitionError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+async def deliver_order(order_number: str, svc: OrderServiceDep) -> Order:
+    return await svc.deliver_order(order_number)

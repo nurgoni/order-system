@@ -9,12 +9,30 @@ Tidak ada `app = FastAPI()` di level modul: mengimport file ini tidak membaca
 
 from functools import partial
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.core.config import Settings, get_settings
+from app.core.errors import DomainError
 from app.lifespan import lifespan
 from app.routers import health, orders, products
+from app.schemas.common import ErrorBody, ErrorResponse
+
+
+def register_error_handlers(app: FastAPI) -> None:
+    @app.exception_handler(DomainError)
+    async def handle_domain_error(request: Request, exc: DomainError) -> JSONResponse:
+        body = ErrorResponse(
+            error=ErrorBody(
+                code=exc.code,
+                message=str(exc),
+                # Diisi middleware request id di Phase 08; sampai itu selalu None.
+                request_id=getattr(request.state, "request_id", None),
+            ),
+            detail=str(exc),
+        )
+        return JSONResponse(status_code=exc.status_code, content=body.model_dump())
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -35,6 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
         expose_headers=["X-Request-ID"],
     )
+    register_error_handlers(app)
     app.include_router(products.router)
     app.include_router(orders.router)
     app.include_router(health.router)
