@@ -3,10 +3,9 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI
-from sqlalchemy import text
 
+from app.container import build_container
 from app.core.config import Settings
-from app.core.db import create_engine, create_sessionmaker
 from app.core.logging import configure_logging
 from app.workers.scheduler import setup_scheduler
 
@@ -14,6 +13,8 @@ from app.workers.scheduler import setup_scheduler
 @asynccontextmanager
 async def lifespan(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
     """
+    Adaptor tipis antara ASGI dan composition root (build_container).
+
     Settings diterima sebagai argumen (diikat lewat functools.partial di create_app),
     BUKAN dipanggil ulang lewat get_settings() di sini. Kalau dipanggil ulang,
     Settings yang disuntikkan tes ke create_app() akan diabaikan diam-diam.
@@ -23,33 +24,20 @@ async def lifespan(app: FastAPI, settings: Settings) -> AsyncIterator[None]:
     log.info("startup dimulai", extra={"env": settings.ENV})
 
     async with AsyncExitStack() as stack:
-        engine = create_engine(settings)
-        stack.push_async_callback(engine.dispose)
+        container = await stack.enter_async_context(build_container(settings))
+        log.info("container siap")
 
-        async with engine.connect() as conn:  # fail fast: DB mati = proses mati
-            await conn.scalar(text("SELECT 1"))
-        log.info("database terhubung")
-
-        # TODO(phase-01 task 4-5): setelah Alembic dipasang, panggil
-        # `await verify_migrations(engine, ALEMBIC_INI)` di sini. Sampai saat itu
-        # skema masih dibuat oleh init.sql (create_all sudah dihapus).
-
-        sessionmaker = create_sessionmaker(engine)
-
-        # TODO(phase-06): scheduler pindah ke proses worker terpisah (D4).
-        # Sementara tetap di sini supaya order PENDING tetap bisa EXPIRED.
-        scheduler = setup_scheduler(sessionmaker)
+        # TODO(phase-06): scheduler pindah ke proses worker terpisah (D4) dan
+        # menjadi field AppContainer. Sementara tetap di sini, BUKAN di
+        # build_container — kalau di sana, setiap tes yang membangun container
+        # ikut menyalakan job expire.
+        scheduler = setup_scheduler(container)
         scheduler.start()
-        # Didaftarkan SETELAH engine → di-shutdown SEBELUM engine.dispose (LIFO),
-        # jadi tidak ada job yang memakai pool yang sudah ditutup.
+        # Didaftarkan SETELAH container → dimatikan SEBELUM engine.dispose (LIFO).
         stack.callback(scheduler.shutdown)
         log.info("scheduler berjalan")
 
-        app.state.engine = engine
-        app.state.sessionmaker = sessionmaker
-        app.state.settings = settings
-        # Phase 02 mengganti tiga baris ini dengan AppContainer
-
+        app.state.container = container
         log.info("startup selesai")
         yield
         log.info("shutdown dimulai")

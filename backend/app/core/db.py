@@ -3,9 +3,7 @@ Factory engine & sessionmaker. Modul ini TIDAK memegang objek global apa pun:
 mengimport-nya tidak membuka koneksi dan tidak membaca .env.
 """
 
-from collections.abc import AsyncIterator
-
-from fastapi import Request
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -49,19 +47,7 @@ def create_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]
     )
 
 
-async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
-    """
-    Dependency request-scoped: satu request = satu session.
-
-    Sessionmaker-nya process-scoped, diambil dari app.state yang diisi lifespan.
-    Hanya session-nya yang dibuat per request.
-    """
-    # TODO(phase-02): pindah ke app/api/deps.py sebagai get_session(Container),
-    # dan app.state hanya disentuh oleh get_container().
-    sessionmaker: async_sessionmaker[AsyncSession] = request.app.state.sessionmaker
-    async with sessionmaker() as session:
-        try:
-            yield session
-        except Exception:
-            await session.rollback()
-            raise
+async def check_connection(engine: AsyncEngine) -> None:
+    """Fail fast: kalau DB tidak terjangkau, exception di sini mematikan startup."""
+    async with engine.connect() as conn:
+        await conn.scalar(text("SELECT 1"))
