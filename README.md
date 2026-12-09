@@ -47,9 +47,9 @@ docker compose up -d                  # Postgres + pgAdmin
 
 cd backend
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e ".[dev]"
 # buat backend/.env — isinya ada di docs/setup.md (belum ada .env.example)
-python main.py                        # http://localhost:8000/docs
+uvicorn app.main:create_app --factory --reload   # http://localhost:8000/docs
 
 cd ../frontend && npm install && npm run dev    # http://localhost:5173
 ```

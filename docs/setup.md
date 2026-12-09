@@ -35,30 +35,29 @@ Koneksi dari pgAdmin: host `postgres` (nama service, bukan `localhost`), port
 ```bash
 cd backend
 python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt          # Phase 01: pip install -e ".[dev]"
+pip install -e ".[dev]"
 ```
 
 Buat `backend/.env`:
 
 ```env
-USERNAME_DB=order_user
-PASSWORD_DB=order_pass_123
-HOST_DB=localhost
-PORT_DB=5432
-NAME_DB=order_system_db
-DATABASE_ECHO=false
+POSTGRES_USER=order_user
+POSTGRES_PASSWORD=order_pass_123
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5432
+POSTGRES_DB=order_system_db
+DB_ECHO=false
 ORDER_PAYMENT_TIMEOUT_MINUTES=15
 ```
 
-> Nama variabel di atas sesuai baseline. Phase 01 mengubahnya menjadi
-> `POSTGRES_*` dan menambahkan `extra="forbid"`, jadi variabel yang salah tulis
-> akan menggagalkan startup alih-alih diabaikan diam-diam.
+> `Settings` memakai `extra="forbid"`: variabel yang salah tulis (atau nama lama
+> baseline seperti `USERNAME_DB`) menggagalkan startup alih-alih diabaikan
+> diam-diam.
 
 Jalankan:
 
 ```bash
-python main.py                                        # baseline
-# uvicorn app.main:create_app --factory --reload      # setelah Phase 01
+uvicorn app.main:create_app --factory --reload
 ```
 
 - API: http://localhost:8000
@@ -93,7 +92,8 @@ Atau lewat compose, yang akan punya service `worker` setelah Phase 06.
 ## Verifikasi jalur lengkap
 
 ```bash
-curl localhost:8000/health
+curl localhost:8000/health/live      # proses hidup
+curl localhost:8000/health/ready     # DB terjangkau
 curl localhost:8000/products
 
 # buat order
@@ -114,7 +114,7 @@ request. Itu bukan bug — lihat
 
 | Gejala | Penyebab |
 |---|---|
-| `ValidationError` saat start backend | `backend/.env` belum ada (D2 — diperbaiki Phase 01) |
+| `ValidationError` saat start backend | `backend/.env` belum ada, atau berisi nama variabel yang tidak dikenal (`extra="forbid"`) |
 | `connection refused` ke port 5432 | `docker compose up -d` belum jalan |
 | CORS error di browser | request tidak lewat `/api` sehingga tidak melalui proxy Vite |
 | Tabel tidak ada | baseline membuatnya lewat `create_all` saat startup; cek log startup. Setelah Phase 01: `alembic upgrade head` |

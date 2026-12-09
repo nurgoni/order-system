@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Header, 
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional
 
-from app.core.database import get_db
+from app.core.db import get_db
 from app.schemas.order import OrderResponse, OrderCreate
 from app.services.order_service import OrderService, InsufficientStockError, OrderServiceError, OrderNotFoundError, InvalidStateTransitionError
 

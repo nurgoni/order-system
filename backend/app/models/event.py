@@ -2,7 +2,7 @@ from datetime import datetime
 from sqlalchemy import String, Integer, DateTime, ForeignKey, Enum, JSON, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.database import Base
+from app.core.db import Base
 from app.models.order import OrderStatus
 
 

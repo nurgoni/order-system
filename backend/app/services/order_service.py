@@ -12,9 +12,7 @@ from sqlalchemy.orm import selectinload
 
 from app.schemas.order import OrderCreate
 from app.models import Order, OrderItem, OrderStatus, OrderEvent, Product
-# FIX BUG 1 & 6: import settings untuk ORDER_PAYMENT_TIMEOUT_MINUTES
-# Sebelumnya tidak ada import ini → NameError saat create_order dipanggil
-from app.core.config import settings
+from app.core.config import get_settings
 
 
 class OrderServiceError(Exception):
@@ -104,14 +102,14 @@ class OrderService:
             })
 
         # === step 5 & 6: create order + reserve stock ===
-        # FIX BUG 1: settings.ORDER_PAYMENT_TIMEOUT_MINUTES sekarang bisa diakses
+        # TODO(phase-02): Settings disuntik lewat konstruktor, bukan diambil
+        # dari get_settings() di tengah business logic (service locator).
+        timeout_minutes = get_settings().ORDER_PAYMENT_TIMEOUT_MINUTES
         new_order = Order(
             customer_email=order_data.customer_email,
             total_amount=float(total_amount),
             idempotency_key=idempotency_key,
-            payment_deadline=datetime.now() + timedelta(
-                minutes=settings.ORDER_PAYMENT_TIMEOUT_MINUTES
-            ),
+            payment_deadline=datetime.now() + timedelta(minutes=timeout_minutes),
             status=OrderStatus.PENDING
         )
         self.db.add(new_order)
