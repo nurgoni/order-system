@@ -10,10 +10,10 @@ yang tidak bisa dibaca dari kode.
 
 | | |
 |---|---|
-| **Phase aktif** | [Phase 01](../docs/roadmap/phase-01-foundation.md) — task 1–3, 6–9 selesai (belum di-commit); task 4–5 (Alembic) ditunda |
-| **Branch** | `dev` (perubahan belum di-commit; harus pindah ke `feat/phase-01-foundation` dulu) |
-| **Terakhir diperbarui** | 2026-12-08 |
-| **Kode** | config/db/lifespan/app factory sudah Phase 01; Alembic belum |
+| **Phase aktif** | [Phase 02](../docs/roadmap/phase-02-container-di.md) — kode selesai, belum di-commit. Phase 01 task 4–5 (Alembic) masih ditunda |
+| **Branch** | `feat/phase-02-container-di`, bercabang dari `feat/phase-01-foundation` (Phase 01 **belum** di-merge ke `dev`) |
+| **Terakhir diperbarui** | 2026-12-09 |
+| **Kode** | container + DI + repository + error handler; Alembic belum; belum pernah diuji dengan DB asli |
 
 ### Yang sudah dikerjakan
 
@@ -44,13 +44,22 @@ yang tidak bisa dibaca dari kode.
   Keputusan: `requires-python >=3.11` (hanya 3.11 terpasang); pin = versi di `.venv`;
   settings diikat ke lifespan via `functools.partial` (lihat Keputusan).
 
+- **2026-12-09** — Insiden git: pemilik stash di branch phase-01, pindah ke `dev`,
+  lalu `stash pop` → konflik, karena `dev` belum punya Phase 01. Dipulihkan dengan
+  `reset --hard` + branch baru dari `feat/phase-01-foundation` + `stash pop`.
+- **2026-12-09** — Phase 02. Pemilik mengetik ulang potongan dari dokumen (banyak
+  yang belum punya import atau belum disambung); agent melengkapi: repository
+  dipakai service, `ProductService` + `ProductRepository.get/list_all/add`,
+  `build_order_service` di `container.py`, scheduler menerima container, error
+  handler dipasang, schema dipecah, `conftest.py` + 3 tes override.
+  Hasil: 6 tes lulus, `mypy app/ tests/` bersih, ruff tinggal 10 temuan (semua di `models/`).
+
 ### Yang sedang dikerjakan
 
-Phase 01 sisa: **Task 4–5 (Alembic + `verify_migrations`)** — ada
-`TODO(phase-01 task 4-5)` di `app/lifespan.py`. Sampai itu, skema dibuat oleh
-`init.sql` (create_all sudah dihapus). Juga belum bersih: `ruff check .`
-(40 temuan, semuanya di file baseline: routers/models/schemas/service) dan
-`mypy app/` (9 temuan, routers + `metadata: dict = None` di service).
+- Phase 01 task 4–5 (Alembic + `verify_migrations`): penandanya
+  `TODO(phase-01 task 4-5)` di `app/container.py`. Skema masih dari `init.sql`.
+- Uji end-to-end dengan Docker + frontend belum pernah dilakukan (sejak Phase 01).
+- Ruff: 10 temuan di `app/models/` dibiarkan; model ditulis ulang di Phase 04.
 
 ---
 
@@ -67,6 +76,9 @@ Jangan tawarkan ulang hal yang sudah diputuskan di sini.
 | **State/dependency/lifecycle → class; sisanya fungsi** | Permintaan pemilik, 2026-11-22. Zen of Python dipakai sebagai alat putus. Lihat `docs/concepts/class-vs-function.md` dan AGENTS.md A15 |
 | Skema DB hanya lewat Alembic (A16) | Diperkuat 2026-11-22 dengan `docs/concepts/migrations-with-alembic.md` — 8 skenario konkret |
 | Lifespan menerima `Settings` lewat `partial(lifespan, settings=...)`, bukan memanggil `get_settings()` sendiri | 2026-12-08. Kode di dokumen Phase 01/02 memanggil `get_settings()` di lifespan → Settings yang disuntik tes ke `create_app()` diabaikan untuk resource. Phase 02: `build_container(settings)` tetap menerima dari luar |
+| Service dirakit di `container.py` (`build_order_service`), `deps.py` hanya membungkus | 2026-12-09. Scheduler juga butuh `OrderService`; kalau perakitan ada di `deps.py`, job harus merakit sendiri → dua tempat yang harus diubah saat Phase 03 menambah `payment` |
+| Respons error menyertakan `detail` di samping `error` | 2026-12-09. Frontend baseline membaca `data.detail`; exit criteria Phase 02 melarang mengubah frontend. Dihapus di Phase 07 |
+| Error "product tidak ada" saat create order tetap 400 (`DomainError`), bukan 404 | Menjaga kontrak API baseline selama refactor |
 | Scheduler tetap di lifespan sampai Phase 06 | Dokumen Phase 01 Task 6 tidak menyebutnya; tanpa scheduler, order tidak pernah EXPIRED |
 | 9 ADR di `architecture.md` bagian 6 | Postgres, Alembic sebagai sumber skema tunggal, app factory, container ber-type, Decimal, dua model locking, outbox, SSE (bukan WebSocket), scheduler terpisah |
 
